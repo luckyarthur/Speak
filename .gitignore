@@ -1,0 +1,15 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Local tooling
+.claude/
+
+# iOS / Xcode (project is generated from iOSApp/project.yml)
+iOSApp/Speak.xcodeproj/
+iOSApp/build/
+DerivedData/
+*.xcuserstate

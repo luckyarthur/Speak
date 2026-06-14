@@ -1,0 +1,45 @@
+name: Speak
+options:
+  bundleIdPrefix: com.speak
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  LiveKit:
+    url: https://github.com/livekit/client-sdk-swift.git
+    # 2.14.1 is the newest release compatible with Xcode 16.2 (Swift tools 6.0);
+    # 2.15.0 requires tools 6.1 / Xcode 16.3+.
+    exactVersion: "2.14.1"
+
+targets:
+  Speak:
+    type: application
+    platform: iOS
+    sources:
+      - path: Speak
+    dependencies:
+      - package: LiveKit
+        product: LiveKit
+    info:
+      path: Speak/Info.plist
+      properties:
+        CFBundleDisplayName: Speak
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSMicrophoneUsageDescription: "Speak uses the microphone so you can talk with your AI voice tutor."
+        # Keep the audio session alive when backgrounded mid-conversation.
+        UIBackgroundModes:
+          - audio
+        # Allows plain-HTTP calls to a local token server during development.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.speak.app
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"

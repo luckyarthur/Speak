@@ -1,0 +1,13 @@
+# LiveKit voice agent + token server
+# Pinned to the 1.x agents API (AgentSession / Agent)
+livekit-agents[openai,silero,turn-detector]~=1.6
+livekit-api~=1.0
+
+# REST token server
+fastapi~=0.115
+uvicorn[standard]~=0.34
+# OpenAI-compatible client for the /summary endpoint (LiveKit Inference gateway)
+openai~=2.0
+
+# Config
+python-dotenv~=1.0
