@@ -8,9 +8,8 @@ __pycache__/
 # Local tooling
 .claude/
 
-# iOS / Xcode
-# Speak.xcodeproj is committed; only per-user state inside it is ignored.
+# iOS / Xcode (project is generated from iOSApp/project.yml)
+iOSApp/Speak.xcodeproj/
 iOSApp/build/
 DerivedData/
-xcuserdata/
 *.xcuserstate
