@@ -6,6 +6,10 @@ struct ConversationView: View {
     @StateObject private var viewModel: ConversationViewModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    /// Global toggle for all rating badges (persisted across launches).
+    @AppStorage("showRatings") private var showRatings = true
+    /// Per-message: ids whose suggestion the user has hidden.
+    @State private var hiddenSuggestions: Set<UUID> = []
 
     init(session: ConversationSession) {
         _viewModel = StateObject(wrappedValue: ConversationViewModel(session: session))
@@ -22,7 +26,8 @@ struct ConversationView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                ratingsToggleButton
                 backgroundModeButton
             }
         }
@@ -74,6 +79,17 @@ struct ConversationView: View {
         .animation(.easeInOut, value: on)
     }
 
+    /// Global toggle for every user input's rating badge.
+    private var ratingsToggleButton: some View {
+        Button {
+            showRatings.toggle()
+        } label: {
+            Image(systemName: showRatings ? "star.fill" : "star")
+                .foregroundStyle(showRatings ? Color.accentColor : Color.secondary)
+        }
+        .accessibilityLabel(showRatings ? "Hide ratings" : "Show ratings")
+    }
+
     /// Toggles whether the conversation keeps running when the screen is locked.
     private var backgroundModeButton: some View {
         Button {
@@ -94,7 +110,7 @@ struct ConversationView: View {
             ScrollView {
                 LazyVStack(spacing: 12) {
                     ForEach(viewModel.messages) { message in
-                        MessageBubble(message: message)
+                        messageRow(for: message)
                             .id(message.id)
                     }
                 }
@@ -106,6 +122,44 @@ struct ConversationView: View {
                 withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
             }
         }
+    }
+
+    /// A message bubble, with the suggestion toggle placed next to user bubbles
+    /// so it's clear which input the suggestion belongs to.
+    private func messageRow(for message: TranscriptMessage) -> some View {
+        let isUser = message.role == .user
+        let hasSuggestion = message.grammar?.hasIssues == true
+
+        return HStack(alignment: .center, spacing: 6) {
+            if isUser {
+                Spacer(minLength: 24)
+                if hasSuggestion { suggestionToggle(for: message) }
+            }
+            MessageBubble(
+                message: message,
+                showRating: showRatings,
+                showSuggestion: !hiddenSuggestions.contains(message.id)
+            )
+            if !isUser { Spacer(minLength: 24) }
+        }
+    }
+
+    /// Per-message toggle for that input's suggestion card.
+    private func suggestionToggle(for message: TranscriptMessage) -> some View {
+        let shown = !hiddenSuggestions.contains(message.id)
+        return Button {
+            toggleSuggestion(message.id)
+        } label: {
+            Image(systemName: shown ? "lightbulb.fill" : "lightbulb")
+                .font(.footnote)
+                .foregroundStyle(shown ? Color.orange : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(shown ? "Hide suggestion for this message" : "Show suggestion for this message")
+    }
+
+    private func toggleSuggestion(_ id: UUID) {
+        if hiddenSuggestions.contains(id) { hiddenSuggestions.remove(id) } else { hiddenSuggestions.insert(id) }
     }
 
     @ViewBuilder
@@ -168,30 +222,90 @@ struct ConversationView: View {
 /// One chat bubble — user turns align right, tutor turns align left.
 private struct MessageBubble: View {
     let message: TranscriptMessage
+    var showRating: Bool = true
+    var showSuggestion: Bool = true
 
     private var isUser: Bool { message.role == .user }
 
     var body: some View {
-        HStack {
-            if isUser { Spacer(minLength: 40) }
-
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
                 Text(isUser ? "You" : "Tutor")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Text(message.text)
+                if isUser, showRating { ratingBadge }
+            }
+            Text(message.text)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if isUser, showSuggestion, let grammar = message.grammar, grammar.hasIssues {
+                correctionView(grammar)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            isUser
+                ? Color.accentColor.opacity(0.15)
+                : Color(uiColor: .secondarySystemBackground)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    /// Quality rating shown on every user bubble (spinner until scored).
+    @ViewBuilder
+    private var ratingBadge: some View {
+        if let grammar = message.grammar {
+            let tier = ScoreTier(grammar.score)
+            Text(tier.label)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(tier.color))
+        } else {
+            ProgressView()
+                .controlSize(.mini)
+        }
+    }
+
+    /// The corrected "right words" shown just below the user's text, same bubble.
+    private func correctionView(_ grammar: GrammarFeedback) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Divider().padding(.vertical, 2)
+            Label(grammar.correction, systemImage: "checkmark.circle.fill")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.green)
+                .fixedSize(horizontal: false, vertical: true)
+            if !grammar.explanation.isEmpty {
+                Text(grammar.explanation)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(
-                isUser
-                    ? Color.accentColor.opacity(0.15)
-                    : Color(uiColor: .secondarySystemBackground)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+}
 
-            if !isUser { Spacer(minLength: 40) }
+/// Maps a 0-100 quality score to one of four levels for the rating badge.
+private struct ScoreTier {
+    let color: Color
+    let label: String
+
+    init(_ score: Int) {
+        switch score {
+        case 85...:
+            color = .green
+            label = "Very good"
+        case 70..<85:
+            color = .teal
+            label = "Good"
+        case 50..<70:
+            color = .orange
+            label = "Fine"
+        default:
+            color = .red
+            label = "Bad"
         }
     }
 }

@@ -292,6 +292,26 @@ curl -X POST http://localhost:8080/summary \
 ```
 Model is configurable via `SUMMARY_MODEL` in `backend/.env` (default `openai/gpt-4.1-mini`).
 
+### `POST /grammar`
+Grammar-checks a single user utterance (the app calls this for each finished user
+turn and shows the correction under that chat bubble). Also via LiveKit Inference.
+```bash
+curl -X POST http://localhost:8080/grammar \
+  -H "Content-Type: application/json" \
+  -d '{"text":"He go to school yesterday and buyed two book","topic":"Daily routine"}'
+```
+```json
+{
+  "hasIssues": true,
+  "correction": "He went to school yesterday and bought two books.",
+  "explanation": "Corrected verb tenses to past tense and pluralized 'book'.",
+  "score": 50
+}
+```
+`score` (0-100) rates overall quality; the app shows it as a colored badge on each
+user bubble. Model is configurable via `GRAMMAR_MODEL` in `backend/.env` (default
+`openai/gpt-4.1-mini`).
+
 ## Notes
 - The worker uses **automatic dispatch** (no `agent_name` set), so it joins every
   new room. For production you'd typically use explicit dispatch per room.

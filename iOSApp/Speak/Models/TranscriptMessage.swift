@@ -12,4 +12,6 @@ struct TranscriptMessage: Identifiable, Equatable {
     /// Mutable so streaming (partial) transcription segments update in place.
     var text: String
     let timestamp: Date = Date()
+    /// Grammar feedback for user utterances (filled in asynchronously).
+    var grammar: GrammarFeedback?
 }

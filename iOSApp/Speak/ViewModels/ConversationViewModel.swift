@@ -25,10 +25,14 @@ final class ConversationViewModel: NSObject, ObservableObject {
     private let room = Room()
     private let history: ConversationHistoryStoring
     private let summaryService: SummaryServicing
+    private let grammarService: GrammarServicing
 
     /// Maps a transcription segment id to its index in `messages`, so streaming
     /// (partial) updates replace the same line instead of appending duplicates.
     private var segmentIndex: [String: Int] = [:]
+
+    /// Segment ids already sent for grammar checking (avoids duplicate calls).
+    private var grammarChecked: Set<String> = []
 
     /// True while the mic was auto-muted because we backgrounded in foreground-only mode.
     private var autoMutedForBackground = false
@@ -36,11 +40,13 @@ final class ConversationViewModel: NSObject, ObservableObject {
     init(
         session: ConversationSession,
         history: ConversationHistoryStoring = ConversationHistoryStore.shared,
-        summaryService: SummaryServicing = SummaryService()
+        summaryService: SummaryServicing = SummaryService(),
+        grammarService: GrammarServicing = GrammarService()
     ) {
         self.session = session
         self.history = history
         self.summaryService = summaryService
+        self.grammarService = grammarService
         super.init()
         room.add(delegate: self)
     }
@@ -156,6 +162,23 @@ final class ConversationViewModel: NSObject, ObservableObject {
             } else {
                 segmentIndex[segment.id] = messages.count
                 messages.append(TranscriptMessage(role: role, text: text))
+            }
+
+            // Grammar-check the user's finished utterances only.
+            if isLocal, segment.isFinal {
+                checkGrammar(segmentId: segment.id, text: text)
+            }
+        }
+    }
+
+    /// Fetch grammar feedback for a final user utterance and attach it to its message.
+    private func checkGrammar(segmentId: String, text: String) {
+        guard !grammarChecked.contains(segmentId) else { return }
+        grammarChecked.insert(segmentId)
+        Task {
+            guard let feedback = try? await grammarService.check(text: text, topic: session.topic) else { return }
+            if let index = segmentIndex[segmentId] {
+                messages[index].grammar = feedback
             }
         }
     }

@@ -13,6 +13,7 @@ Endpoints:
     GET /token?identity=<optional>&room=<optional>
 """
 
+import json
 import os
 import uuid
 from datetime import timedelta
@@ -32,6 +33,8 @@ LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET")
 TOKEN_TTL_MINUTES = int(os.getenv("TOKEN_TTL_MINUTES", "60"))
 # LLM used for conversation summaries, via the LiveKit Inference gateway.
 SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "openai/gpt-4.1-mini")
+# LLM used to grammar-check individual user utterances.
+GRAMMAR_MODEL = os.getenv("GRAMMAR_MODEL", "openai/gpt-4.1-mini")
 
 app = FastAPI(title="Speak Token Server", version="1.0.0")
 
@@ -64,6 +67,19 @@ class SummaryRequest(BaseModel):
 
 class SummaryResponse(BaseModel):
     summary: str
+
+
+class GrammarRequest(BaseModel):
+    text: str
+    topic: str | None = None
+
+
+class GrammarResponse(BaseModel):
+    hasIssues: bool
+    correction: str
+    explanation: str
+    # Overall quality of the utterance, 0-100.
+    score: int
 
 
 def _require_config() -> None:
@@ -171,6 +187,61 @@ async def summarize(req: SummaryRequest) -> SummaryResponse:
     if not text:
         raise HTTPException(status_code=502, detail="Model returned an empty summary.")
     return SummaryResponse(summary=text)
+
+
+@app.post("/grammar", response_model=GrammarResponse)
+async def grammar(req: GrammarRequest) -> GrammarResponse:
+    """Grammar-check a single learner utterance via the LLM."""
+    _require_config()
+
+    text = req.text.strip()
+    if not text:
+        return GrammarResponse(hasIssues=False, correction="", explanation="", score=100)
+
+    system_prompt = (
+        "You are a language tutor checking ONE short utterance from a learner. "
+        "A topic line may be provided for context only — never correct it, quote it, "
+        "or include it in your output. Assess ONLY the learner's utterance for grammar, "
+        "word choice, and naturalness. Respond ONLY with a JSON object with exactly "
+        'these keys: "has_issues" (boolean), "correction" (the corrected, natural '
+        "version of ONLY the learner's utterance — or the original text if it is already "
+        'fine), "explanation" (one short sentence explaining the fix; empty string if no '
+        'issues), "score" (integer 0-100 rating overall quality: correctness, fluency, '
+        "and naturalness, where 100 is perfect native-like and lower values reflect more "
+        "or more serious mistakes). Do not include any text outside the JSON."
+    )
+    context = f'Topic (context only, do not correct): "{req.topic}"\n' if req.topic else ""
+    user_prompt = f"{context}Learner utterance: {text}"
+
+    client = openai.AsyncOpenAI(api_key=_inference_token(), base_url=_inference_base_url())
+    try:
+        completion = await client.chat.completions.create(
+            model=GRAMMAR_MODEL,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0,
+            response_format={"type": "json_object"},
+        )
+    except Exception as exc:  # network / gateway / auth errors
+        raise HTTPException(status_code=502, detail=f"Grammar check failed: {exc}")
+    finally:
+        await client.close()
+
+    raw = (completion.choices[0].message.content or "").strip()
+    try:
+        data = json.loads(raw)
+        score = max(0, min(100, int(data.get("score", 100))))
+        return GrammarResponse(
+            hasIssues=bool(data.get("has_issues", False)),
+            correction=str(data.get("correction") or text),
+            explanation=str(data.get("explanation") or ""),
+            score=score,
+        )
+    except (json.JSONDecodeError, ValueError, TypeError):
+        # If the model didn't return valid JSON, treat it as no issues.
+        return GrammarResponse(hasIssues=False, correction=text, explanation="", score=100)
 
 
 if __name__ == "__main__":
